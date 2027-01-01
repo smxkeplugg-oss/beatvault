@@ -1,0 +1,15 @@
+{
+  "name": "beatvault",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Beatvault: a free beat storefront and licence delivery app for independent producers.",
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/test-local.mjs",
+    "build:pages": "node scripts/build-pages.mjs"
+  },
+  "devDependencies": {
+    "@noble/hashes": "1.8.0",
+    "esbuild": "0.25.0"
+  }
+}

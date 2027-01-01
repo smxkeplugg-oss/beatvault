@@ -1,0 +1,11 @@
+name = "beatvault-api"
+main = "src/index.js"
+compatibility_date = "2027-01-01"
+workers_dev = true
+
+[vars]
+APP_URL = "https://beatvault-54w.pages.dev"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "3c062eea4ac4474b822332021009e09d"
