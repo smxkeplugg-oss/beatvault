@@ -256,5 +256,74 @@ check("store now empty", r.status === 200 && r.data.beats.length === 0);
 r = await call("GET", `/api/orders/${orderId}`);
 check("old order still available after beat delete", r.status === 200);
 
+// ---------------------------------------------------------------------------
+// Triage: 12 beats, 30 taps, saved ranking
+// ---------------------------------------------------------------------------
+r = await call("POST", "/api/stores", { json: { name: "Triage Bench" } });
+const tSlug = r.data.store.slug;
+const tKey = r.data.manageKey;
+const tBeats = [];
+for (let i = 1; i <= 12; i++) {
+  const fdT = new FormData();
+  fdT.append("payload", JSON.stringify({ title: "Triage Beat " + String(i).padStart(2, "0"), bpm: 100 + i, keySig: "C minor", tiers: [{ name: "MP3 lease", price: 20, terms: "Test terms." }] }));
+  fdT.append("preview", new File([wav], "triage-" + i + ".wav", { type: "audio/wav" }));
+  const rr = await call("POST", `/api/stores/${tSlug}/beats`, { token: tKey, form: fdT });
+  if (rr.status !== 201) { check("triage beat upload", false, JSON.stringify(rr.data)); break; }
+  tBeats.push(rr.data.beat);
+}
+check("triage seed 12 beats", tBeats.length === 12);
+
+r = await call("GET", `/api/stores/${tSlug}/triage`);
+check("triage get without key 401", r.status === 401);
+r = await call("GET", `/api/stores/${tSlug}/triage`, { token: tKey });
+check("triage empty before first run", r.status === 200 && r.data.triage === null);
+
+const taps = [];
+for (let i = 0; i < 30; i++) {
+  const a = tBeats[i % 11];
+  const b = tBeats[(i * 5 + 3 + Math.floor(i / 11)) % 11];
+  const beatB = a.id === b.id ? tBeats[(i + 1) % 11] : b;
+  const choice = ["a", "b", "neither", "a", "skip"][i % 5];
+  taps.push({ beatA: a.id, beatB: beatB.id, choice, at: new Date(Date.UTC(2027, 0, 2, 0, i)).toISOString() });
+}
+// Beat 12 is never named in a tap so it must rank last and say it has no taps.
+const used = new Set();
+taps.forEach((t) => { used.add(t.beatA); used.add(t.beatB); });
+const untapped = tBeats.find((b) => !used.has(b.id));
+check("one beat left untapped for the test", Boolean(untapped));
+
+r = await call("POST", `/api/stores/${tSlug}/triage`, { token: tKey, json: { taps: taps.slice(0, 5) } });
+check("triage under 10 taps rejected", r.status === 400);
+r = await call("POST", `/api/stores/${tSlug}/triage`, { token: tKey, json: { taps: [{ beatA: tBeats[0].id, beatB: "nope", choice: "a" }] } });
+check("triage bad beat rejected", r.status === 400);
+r = await call("POST", `/api/stores/${tSlug}/triage`, { token: "wrong", json: { taps } });
+check("triage save wrong key 401", r.status === 401);
+
+r = await call("POST", `/api/stores/${tSlug}/triage`, { token: tKey, json: { taps } });
+check("triage saved", r.status === 200 && r.data.triage && r.data.triage.tapCount === 30 && r.data.triage.taps.length === 30, JSON.stringify(r.data).slice(0, 200));
+const tri = r.data.triage;
+check("triage ranks every beat", tri.ranking.length === 12 && tri.ranking.every((row, i) => row.rank === i + 1));
+check("triage top 10 marked release order", tri.ranking.slice(0, 10).every((row) => row.releaseOrder === true) && tri.ranking.slice(10).every((row) => row.releaseOrder === false));
+const last = tri.ranking[tri.ranking.length - 1];
+check("untapped beat goes last with no taps", last.beatId === untapped.id && last.tapped === false && last.taps === 0 && last.wins === 0 && last.losses === 0);
+// Rank must come from the taps only: check wins and losses against the tap list.
+const expect = new Map();
+tBeats.forEach((b) => expect.set(b.id, { wins: 0, losses: 0 }));
+taps.forEach((t) => {
+  const A = expect.get(t.beatA), B = expect.get(t.beatB);
+  if (t.choice === "a") { A.wins++; B.losses++; }
+  else if (t.choice === "b") { B.wins++; A.losses++; }
+  else if (t.choice === "neither") { A.losses++; B.losses++; }
+});
+check("triage wins and losses match the taps", tri.ranking.every((row) => { const e = expect.get(row.beatId); return row.wins === e.wins && row.losses === e.losses; }));
+const nets = tri.ranking.filter((row) => row.tapped).map((row) => row.wins - row.losses);
+check("triage tapped beats sorted by win minus loss", nets.every((n, i) => i === 0 || nets[i - 1] >= n));
+check("triage has no star or score fields", !JSON.stringify(tri.ranking).match(/star|rating|score/i));
+check("triage decisions counted", tri.decisions.a + tri.decisions.b + tri.decisions.neither + tri.decisions.skip === 30 && tri.decisions.skip === 6);
+check("triage stored in KV", Boolean(await env.KV.get("triage:" + tSlug)));
+
+r = await call("GET", `/api/stores/${tSlug}/triage`, { token: tKey });
+check("triage ranking survives reload", r.status === 200 && r.data.triage && r.data.triage.ranking[0].beatId === tri.ranking[0].beatId && r.data.triage.tapCount === 30);
+
 console.log(failures ? `\n${failures} FAILURES` : "\nALL LOCAL CHECKS PASSED");
 process.exit(failures ? 1 : 0);
