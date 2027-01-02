@@ -71,6 +71,12 @@ export default {
         if (method === "POST" && parts.length === 3 && parts[2] === "orders") {
           return await createOrder(request, env, slug);
         }
+        if (method === "GET" && parts.length === 3 && parts[2] === "triage") {
+          return await getTriage(request, env, slug);
+        }
+        if (method === "POST" && parts.length === 3 && parts[2] === "triage") {
+          return await saveTriage(request, env, slug);
+        }
       }
 
       // ---- Orders (buyer status and producer actions) ----
@@ -317,6 +323,122 @@ async function servePreview(env, slug, beatId) {
     return json({ error: "Beat is damaged." }, 500);
   }
   return await kvFileResponse(env, beat.preview, { download: false });
+}
+
+// ---------------------------------------------------------------------------
+// Triage handlers (beat vs beat taps, ranked by wins and losses)
+// ---------------------------------------------------------------------------
+
+const TRIAGE_MIN_TAPS = 10;
+const TRIAGE_MAX_TAPS = 30;
+const TRIAGE_CHOICES = ["a", "b", "neither", "skip"];
+
+async function getTriage(request, env, slug) {
+  const store = await requireStoreAuth(request, env, slug);
+  if (store instanceof Response) return store;
+  const raw = await env.KV.get("triage:" + slug);
+  if (!raw) return json({ triage: null });
+  try {
+    return json({ triage: JSON.parse(raw) });
+  } catch {
+    return json({ triage: null });
+  }
+}
+
+async function saveTriage(request, env, slug) {
+  const store = await requireStoreAuth(request, env, slug);
+  if (store instanceof Response) return store;
+  const body = await readJson(request);
+  if (!body || !Array.isArray(body.taps)) return json({ error: "Send the taps as a JSON list." }, 400);
+  const rawTaps = body.taps;
+  if (rawTaps.length < TRIAGE_MIN_TAPS) {
+    return json({ error: "A ranking needs at least " + TRIAGE_MIN_TAPS + " taps." }, 400);
+  }
+  if (rawTaps.length > TRIAGE_MAX_TAPS) {
+    return json({ error: "A triage session takes at most " + TRIAGE_MAX_TAPS + " taps." }, 400);
+  }
+
+  const beats = await listBeats(env, slug);
+  const beatIds = new Set(beats.map((b) => b.id));
+  const taps = [];
+  const nowIso = new Date().toISOString();
+  for (let i = 0; i < rawTaps.length; i++) {
+    const t = rawTaps[i] || {};
+    const beatA = String(t.beatA || "");
+    const beatB = String(t.beatB || "");
+    const choice = String(t.choice || "");
+    if (!beatIds.has(beatA) || !beatIds.has(beatB) || beatA === beatB) {
+      return json({ error: "Tap " + (i + 1) + " does not name two different beats from this store." }, 400);
+    }
+    if (!TRIAGE_CHOICES.includes(choice)) {
+      return json({ error: "Tap " + (i + 1) + " needs a choice of a, b, neither or skip." }, 400);
+    }
+    let at = nowIso;
+    if (typeof t.at === "string" && t.at.length >= 10 && t.at.length <= 40) at = t.at;
+    taps.push({ round: i + 1, beatA, beatB, choice, at });
+  }
+
+  // Win/loss rating from the taps only. Nothing else is counted.
+  const stats = new Map();
+  for (const b of beats) stats.set(b.id, { wins: 0, losses: 0, taps: 0 });
+  const decisions = { a: 0, b: 0, neither: 0, skip: 0 };
+  for (const t of taps) {
+    decisions[t.choice]++;
+    const A = stats.get(t.beatA);
+    const B = stats.get(t.beatB);
+    if (t.choice === "a") { A.wins++; B.losses++; A.taps++; B.taps++; }
+    else if (t.choice === "b") { B.wins++; A.losses++; A.taps++; B.taps++; }
+    else if (t.choice === "neither") { A.losses++; B.losses++; A.taps++; B.taps++; }
+  }
+
+  const rows = beats.map((b) => {
+    const s = stats.get(b.id);
+    return {
+      beatId: b.id,
+      title: b.title,
+      bpm: b.bpm,
+      keySig: b.keySig,
+      wins: s.wins,
+      losses: s.losses,
+      taps: s.taps,
+      tapped: s.taps > 0,
+    };
+  });
+  // Tapped beats first: best win/loss net first. Beats with no taps go last.
+  rows.sort((x, y) => {
+    if (x.tapped !== y.tapped) return x.tapped ? -1 : 1;
+    const nx = x.wins - x.losses;
+    const ny = y.wins - y.losses;
+    if (nx !== ny) return ny - nx;
+    if (x.wins !== y.wins) return y.wins - x.wins;
+    if (x.losses !== y.losses) return x.losses - y.losses;
+    return String(x.title).toLowerCase().localeCompare(String(y.title).toLowerCase());
+  });
+  const ranking = rows.map((r, i) => ({
+    rank: i + 1,
+    beatId: r.beatId,
+    title: r.title,
+    bpm: r.bpm,
+    keySig: r.keySig,
+    wins: r.wins,
+    losses: r.losses,
+    taps: r.taps,
+    tapped: r.tapped,
+    releaseOrder: i < 10,
+  }));
+
+  const record = {
+    storeId: slug,
+    savedAt: nowIso,
+    tapCount: taps.length,
+    maxTaps: TRIAGE_MAX_TAPS,
+    totalBeats: beats.length,
+    decisions,
+    ranking,
+    taps,
+  };
+  await env.KV.put("triage:" + slug, JSON.stringify(record));
+  return json({ triage: record });
 }
 
 // ---------------------------------------------------------------------------
