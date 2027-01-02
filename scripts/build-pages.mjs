@@ -24,6 +24,7 @@ files["index.html"] = readFileSync(join(pub, "index.html"), "utf8");
 files["styles.css"] = readFileSync(join(pub, "styles.css"), "utf8");
 files["app.js"] = readFileSync(join(pub, "app.js"), "utf8");
 files["views.js"] = readFileSync(join(pub, "views.js"), "utf8");
+files["triage.js"] = readFileSync(join(pub, "triage.js"), "utf8");
 files["manage.js"] = readFileSync(join(pub, "manage.js"), "utf8");
 files["config.js"] =
   "// Generated for the Pages deployment. The API runs on its own Worker.\nwindow.BEATVAULT_API = " + JSON.stringify(API_ORIGIN) + ";\n";
