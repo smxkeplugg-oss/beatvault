@@ -335,6 +335,7 @@
     if (parts[0] === "store" && parts[1] && B.viewStore) return B.viewStore(parts[1], flash);
     if (parts[0] === "order" && parts[1] && B.viewOrder) return B.viewOrder(parts[1], flash);
     if (parts[0] === "manage" && parts[1] && B.viewManage) return B.viewManage(parts[1], flash);
+    if (parts[0] === "triage" && parts[1] && B.viewTriage) return B.viewTriage(parts[1], flash);
     if (B.viewLanding) return B.viewLanding(flash);
   }
 
