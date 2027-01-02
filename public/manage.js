@@ -112,6 +112,15 @@
       h("p", { text: "Get paid your own way first, for example by bank transfer or PayPal. Then mark the order paid and issue delivery. The buyer's order page then shows the licence PDF and a private download link that expires." })
     ));
 
+    // Triage entry
+    main.appendChild(h("section", { class: "section triage-cta" },
+      h("div", null,
+        h("h2", { text: "beat triage" }),
+        h("p", { class: "muted small", text: "tap your own beats against each other. 30 taps rank your whole library, best first, with your release order on top." })
+      ),
+      h("a", { class: "btn primary", href: "#/triage/" + encodeURIComponent(slug) }, "open triage")
+    ));
+
     // Add beat
     main.appendChild(buildAddBeat(slug, token));
 
